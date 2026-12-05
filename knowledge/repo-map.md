@@ -7828,7 +7828,7 @@ object AnalyticsUtils {
     <string name="hint_wallet_earn_streak">Earn 1 hint for every 5 consecutive streak days.</string>
     <string name="hint_wallet_earn_wheel">Spin the Prize Wheel for a chance to win +1 hint.</string>
     <string name="hint_wallet_use">Use up to 3 hints in each game.</string>
-    <string name="booster_wallet_info_title">2X Points Wallet</string>
+    <string name="booster_wallet_info_title">2X Points Booster</string>
     <string name="booster_wallet_earn">Win 2X Points Boosters from the Prize Wheel.</string>
     <string name="booster_wallet_info">Use a 2X Points Booster on a new game to double the points awarded when you complete it. One booster is consumed per completed boosted game.</string>
     <string name="shield_wallet_info_title">Shield Wallet</string>
@@ -8402,7 +8402,7 @@ fun RewardsScreen(modifier: Modifier = Modifier) {
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = "2X Points Wallet",
+                                    text = "2X Points Booster",
                                     fontSize = 16.sp,
                                     textAlign = TextAlign.Center,
                                     maxLines = 2,
@@ -8430,7 +8430,7 @@ fun RewardsScreen(modifier: Modifier = Modifier) {
                                     )
                                 }
                             }
-                            WalletInfoButton("About the 2X Points Wallet") {
+                            WalletInfoButton("About the 2X Points Booster") {
                                 selectedWalletInfo = WalletInfo.BOOSTERS
                             }
                         }

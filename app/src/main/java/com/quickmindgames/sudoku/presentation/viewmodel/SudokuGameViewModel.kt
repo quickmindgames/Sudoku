@@ -22,6 +22,7 @@ import com.quickmindgames.sudoku.data.state.StreakStateManager
 import com.quickmindgames.sudoku.data.util.GameCompletionRecorder
 import com.quickmindgames.sudoku.domain.generator.SudokuGenerator
 import com.quickmindgames.sudoku.domain.model.Difficulty
+import com.quickmindgames.sudoku.domain.util.StreakRules
 import com.quickmindgames.sudoku.utils.AnalyticsUtils
 import com.quickmindgames.sudoku.utils.DebugOptions
 import com.quickmindgames.sudoku.utils.isWin
@@ -457,6 +458,8 @@ class SudokuGameViewModel(
                     value = 0,
                     notes = notes
                 )
+                // The wrong value is gone, so the cell must no longer show as an error.
+                if (isWrong) wrongCells.value = wrongCells.value - cellPosition
             }
             return null
         }
@@ -491,7 +494,7 @@ class SudokuGameViewModel(
                 if (mistakes.intValue >= 3) {
                     gameOver.value = true
                     pauseTimer()
-                    recordCompletion(isWon = false)
+                    recordLoss(freePlay)
                 }
             }
         } else {
@@ -596,6 +599,7 @@ class SudokuGameViewModel(
         val award = finalScore(baseScore, boosted)
         recordCompletion(
             isWon = true,
+            freePlay = freePlay,
             resultScore = award,
             mistakesCount = wonMistakes,
             elapsed = wonSeconds,
@@ -605,10 +609,26 @@ class SudokuGameViewModel(
             totalScoreManager.addScore(creditedPoints(award, BuildConfig.DEBUG))
         }
         if (mode == "streak") {
-            val today = LocalDate.now().toString()
+            val currentDate = LocalDate.now()
+            val today = currentDate.toString()
             val savedStreak = streakStateManager.getStreakState().first()
                 ?: StreakState(0, null, null, null)
-            if (streakDay > savedStreak.streakCount) {
+            val continues = StreakRules.winContinuesStreak(
+                savedStreak.lastCompletedDate?.let(LocalDate::parse),
+                currentDate
+            )
+            if (!continues) {
+                // 2+ missed days and no shield used (e.g. played from the Streak tab
+                // without Home's reset): the old streak is lost, this win is day 1.
+                streakStateManager.saveStreakState(
+                    StreakState(
+                        streakCount = 1,
+                        lastCompletedDate = today,
+                        activeDate = null,
+                        activeGame = null
+                    )
+                )
+            } else if (streakDay > savedStreak.streakCount) {
                 streakStateManager.saveStreakState(
                     savedStreak.copy(
                         streakCount = savedStreak.streakCount + 1,
@@ -670,17 +690,56 @@ class SudokuGameViewModel(
         }
     }
 
-    private fun recordCompletion(
+    /**
+     * Records a lost game. Called from the non-suspending [enterNumber], so the result is
+     * copied first and the writes run [NonCancellable]: leaving the screen right after the
+     * loss (which clears [viewModelScope]) can't drop the statistics row.
+     */
+    private fun recordLoss(freePlay: Boolean) {
+        val lostScore = score.intValue
+        val lostMistakes = mistakes.intValue
+        val lostSeconds = _timerState.value.elapsedSeconds
+        val lostDifficulty = currentDifficulty.value
+        viewModelScope.launch {
+            withContext(NonCancellable) {
+                recordCompletion(
+                    isWon = false,
+                    freePlay = freePlay,
+                    resultScore = lostScore,
+                    mistakesCount = lostMistakes,
+                    elapsed = lostSeconds,
+                    difficulty = lostDifficulty
+                )
+            }
+        }
+    }
+
+    /**
+     * Writes the statistics rows for a finished game and clears what the result ends.
+     * Suspends until everything is written; callers run it [NonCancellable].
+     */
+    private suspend fun recordCompletion(
         isWon: Boolean,
-        resultScore: Int = score.intValue,
-        mistakesCount: Int = mistakes.intValue,
-        elapsed: Int = _timerState.value.elapsedSeconds,
-        difficulty: Difficulty = currentDifficulty.value
+        freePlay: Boolean,
+        resultScore: Int,
+        mistakesCount: Int,
+        elapsed: Int,
+        difficulty: Difficulty
     ) {
+        // Clear the lost game's save first, as soon as possible, so it can't run after a
+        // quick "Try Again" has already saved the new attempt.
+        if (!isWon && mode == "streak") {
+            val saved = streakStateManager.getStreakState().first()
+                ?: StreakState(0, null, null, null)
+            streakStateManager.saveStreakState(
+                saved.copy(activeDate = null, activeGame = null)
+            )
+        }
+        if (clearsRegularSave(mode, isWon)) gameStateManager.clearGameState()
+
         if (mode == "streak") {
             GameCompletionRecorder.recordStreakGameCompletion(
                 context = appContext,
-                scope = viewModelScope,
                 streakDay = streakDay,
                 isWon = isWon,
                 score = resultScore,
@@ -688,7 +747,6 @@ class SudokuGameViewModel(
             )
             GameCompletionRecorder.recordGameCompletion(
                 context = appContext,
-                scope = viewModelScope,
                 difficulty = "streak",
                 isWon = isWon,
                 mistakes = mistakesCount,
@@ -696,23 +754,12 @@ class SudokuGameViewModel(
                 timeSeconds = elapsed,
                 mode = "regular"
             )
-            if (!isWon) {
-                viewModelScope.launch {
-                    val saved = streakStateManager.getStreakState().first()
-                        ?: StreakState(0, null, null, null)
-                    streakStateManager.saveStreakState(
-                        saved.copy(activeDate = null, activeGame = null)
-                    )
-                }
-            }
-        } else if (!preferences.value.freePlay) {
+        } else if (!freePlay) {
             // Free Play games are never recorded, so they can't count toward
-            // difficulty unlocks or win-rate/time statistics. The live preference
-            // is reliable here: gameplay options are locked while a saved game
-            // exists, so Free Play can't change mid-game.
+            // difficulty unlocks or win-rate/time statistics. Gameplay options are
+            // locked while a saved game exists, so Free Play can't change mid-game.
             GameCompletionRecorder.recordGameCompletion(
                 context = appContext,
-                scope = viewModelScope,
                 difficulty = difficulty.name,
                 isWon = isWon,
                 mistakes = mistakesCount,
@@ -721,7 +768,6 @@ class SudokuGameViewModel(
                 mode = "regular"
             )
         }
-        if (!isWon) viewModelScope.launch { gameStateManager.clearGameState() }
     }
 
     private fun replaceUserGrid(grid: List<List<Int>>) {
@@ -821,6 +867,14 @@ class SudokuGameViewModel(
                 ) add(row * 9 + column)
             }
         }
+
+        /**
+         * Whether a finished game clears the regular saved game. Only a lost regular game
+         * does (a win clears it in [persistWin]). A streak game is saved in the streak store,
+         * so losing one must never delete the player's unrelated regular game.
+         */
+        internal fun clearsRegularSave(mode: String, isWon: Boolean): Boolean =
+            !isWon && mode != "streak"
 
         /** The single place a win's points are computed: doubled when the booster applies. */
         internal fun finalScore(baseScore: Int, boosted: Boolean): Int =

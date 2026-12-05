@@ -125,10 +125,9 @@ fun HomeScreen(
     //endregion
 
     //region streak shield protection dialog
+    // Missed 2 days with a shield in the wallet. The player must choose: tapping outside or
+    // Back does nothing, so a stray touch can never reset a streak (StreakRules).
     if (homeState.streakDialog == HomeStreakDialog.SHIELD) {
-        LaunchedEffect(homeState.streakDialog) {
-            homeViewModel.onStreakReminderDialogShown()
-        }
         val shieldsAvailable = pluralStringResource(
             R.plurals.streak_shields_available,
             homeState.streakShieldWallet,
@@ -169,7 +168,7 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
                     )
                     Text(
-                        text = "Your streak will reset tomorrow unless you play today or use a Streak Shield.",
+                        text = "If you don't use a Streak Shield, your streak resets to 0.",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.error,
@@ -179,7 +178,7 @@ fun HomeScreen(
                     )
                 }
             },
-            onDismissRequest = { homeViewModel.dismissStreakDialog() },
+            onDismissRequest = { },
             positiveButton = DialogAction(
                 text = "Use Streak Shield",
                 onClick = {
@@ -198,7 +197,7 @@ fun HomeScreen(
                 }
             ),
             negativeButton = DialogAction(
-                text = "Restart Streak",
+                text = "Let streak reset",
                 onClick = {
                     coroutineScope.launch {
                         homeViewModel.restartStreak()
@@ -215,7 +214,7 @@ fun HomeScreen(
         CustomActionDialog(
             icon = painterResource(R.drawable.ic_streak_broken),
             title = "Streak Broken!",
-            description = "You missed a day and your streak has reset to 0. Don't worry, start a new streak today!",
+            description = "You missed 2 or more days in a row, so your streak has reset to 0. Don't worry, start a new streak today!",
             onDismissRequest = { homeViewModel.dismissStreakDialog() },
             positiveButton = DialogAction(
                 text = "Restart Streak",
@@ -401,7 +400,7 @@ fun HomeScreen(
             if (homeState.totalScore > 0) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(36.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         0.dp,

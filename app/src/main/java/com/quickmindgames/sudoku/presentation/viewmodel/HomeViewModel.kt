@@ -15,6 +15,8 @@ import com.quickmindgames.sudoku.data.state.StreakState
 import com.quickmindgames.sudoku.data.state.StreakStateManager
 import com.quickmindgames.sudoku.domain.model.Difficulty
 import com.quickmindgames.sudoku.domain.util.DifficultyUnlocks
+import com.quickmindgames.sudoku.domain.util.StreakRules
+import com.quickmindgames.sudoku.domain.util.StreakStatus
 import com.quickmindgames.sudoku.utils.CurrentDateProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,8 +25,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 
 data class HomeScreenState(
     val hasSavedGame: Boolean = false,
@@ -61,6 +64,8 @@ class HomeViewModel(context: Context) : ViewModel() {
     private val appPreferences = AppPreferences.getInstance(appContext)
     private val currentDateProvider = CurrentDateProvider()
     private val statisticsRepository = StatisticsRepository(appContext)
+
+    private val streakDecisionMutex = Mutex()
 
     private val _uiState = MutableStateFlow(HomeScreenState())
     val uiState = _uiState.asStateFlow()
@@ -138,33 +143,30 @@ class HomeViewModel(context: Context) : ViewModel() {
         val streak = savedStreak ?: StreakState(0, null, null, null)
         var streakDialog = _uiState.value.streakDialog
         var resetBrokenStreak = false
+        val status = StreakRules.status(
+            streakCount = streak.streakCount,
+            lastCompletedDate = streak.lastCompletedDate?.let(LocalDate::parse),
+            today = currentDate,
+            hasShield = shieldWallet > 0
+        )
 
-        if (streak.streakCount > 0 && streak.lastCompletedDate != null) {
-            val lastCompletedDate = LocalDate.parse(streak.lastCompletedDate)
-            val daysDifference = ChronoUnit.DAYS.between(
-                lastCompletedDate,
-                currentDate
-            ).toInt()
+        when (status) {
+            StreakStatus.ON_TRACK -> {
+                if (streakDialog == HomeStreakDialog.SHIELD) streakDialog = null
+            }
 
-            when {
-                daysDifference == 0 || daysDifference == 1 -> {
-                    if (streakDialog == HomeStreakDialog.SHIELD) streakDialog = null
-                }
+            // Missed 1 day: the free grace day for everyone, shield or not.
+            StreakStatus.GRACE -> {
+                if (streakDialog == HomeStreakDialog.SHIELD) streakDialog = null
+                if (!reminderShown) streakDialog = HomeStreakDialog.REMINDER
+            }
 
-                daysDifference == 2 -> {
-                    if (!reminderShown) {
-                        streakDialog = if (shieldWallet > 0) {
-                            HomeStreakDialog.SHIELD
-                        } else {
-                            HomeStreakDialog.REMINDER
-                        }
-                    }
-                }
+            // Missed 2 days with a shield: always ask, until the player chooses.
+            StreakStatus.SHIELD_NEEDED -> streakDialog = HomeStreakDialog.SHIELD
 
-                daysDifference > 2 -> {
-                    streakDialog = HomeStreakDialog.BROKEN
-                    resetBrokenStreak = true
-                }
+            StreakStatus.BROKEN -> {
+                streakDialog = HomeStreakDialog.BROKEN
+                resetBrokenStreak = true
             }
         }
 
@@ -195,49 +197,44 @@ class HomeViewModel(context: Context) : ViewModel() {
         }
     }
 
-    suspend fun protectStreak(): ProtectStreakResult {
+    /** One shield decision at a time: a double tap must not spend two shields. */
+    suspend fun protectStreak(): ProtectStreakResult = streakDecisionMutex.withLock {
         val savedStreak = streakStateManager.getStreakState().first()
         val currentDate = LocalDate.now()
         val protectedStreak = savedStreak?.protectMissedDay(currentDate)
         if (protectedStreak == null) {
-            _uiState.update { state ->
-                val lastCompletedDate = savedStreak?.lastCompletedDate?.let(LocalDate::parse)
-                val streakWasBroken = savedStreak != null &&
-                    lastCompletedDate != null &&
-                    ChronoUnit.DAYS.between(lastCompletedDate, currentDate) > 2
-                state.copy(
-                    streakDialog = when {
-                        streakWasBroken -> HomeStreakDialog.BROKEN
-                        (savedStreak?.streakCount ?: 0) > 0 -> HomeStreakDialog.REMINDER
-                        else -> null
-                    }
-                )
-            }
-            if (
-                savedStreak != null &&
-                savedStreak.lastCompletedDate?.let(LocalDate::parse)?.let {
-                    ChronoUnit.DAYS.between(it, currentDate) > 2
-                } == true
-            ) {
-                streakStateManager.saveStreakState(StreakState(0, null, null, null))
-            }
-            return ProtectStreakResult.NO_LONGER_ELIGIBLE
-        }
-
-        if (!appPreferences.consumeStreakShield()) {
+            // The day changed while the dialog was open: a shield no longer applies.
+            val status = StreakRules.status(
+                streakCount = savedStreak?.streakCount ?: 0,
+                lastCompletedDate = savedStreak?.lastCompletedDate?.let(LocalDate::parse),
+                today = currentDate,
+                hasShield = true
+            )
+            val broken = status == StreakStatus.BROKEN
             _uiState.update {
-                it.copy(streakDialog = HomeStreakDialog.REMINDER)
+                it.copy(streakDialog = if (broken) HomeStreakDialog.BROKEN else null)
             }
-            return ProtectStreakResult.SHIELD_UNAVAILABLE
+            if (broken) streakStateManager.saveStreakState(StreakState(0, null, null, null))
+            return@withLock ProtectStreakResult.NO_LONGER_ELIGIBLE
         }
 
+        // Save the protected streak before taking the shield. In the other order, the
+        // wallet update would reach the Home collector while the streak still shows 2
+        // missed days and no shield, and it would reset the streak.
         streakStateManager.saveStreakState(protectedStreak)
+        if (!appPreferences.consumeStreakShield()) {
+            // No shield left after 2 missed days: the streak is lost.
+            streakStateManager.saveStreakState(StreakState(0, null, null, null))
+            _uiState.update { it.copy(streakDialog = HomeStreakDialog.BROKEN) }
+            return@withLock ProtectStreakResult.SHIELD_UNAVAILABLE
+        }
         streakStateManager.setReminderShown(false)
         _uiState.update { it.copy(streakDialog = null) }
-        return ProtectStreakResult.PROTECTED
+        ProtectStreakResult.PROTECTED
     }
 
-    suspend fun restartStreak() {
+    /** The player chose "Let streak reset" instead of using a shield. */
+    suspend fun restartStreak() = streakDecisionMutex.withLock {
         streakStateManager.saveStreakState(StreakState(0, null, null, null))
         streakStateManager.setReminderShown(false)
         _uiState.update { it.copy(streakDialog = null) }

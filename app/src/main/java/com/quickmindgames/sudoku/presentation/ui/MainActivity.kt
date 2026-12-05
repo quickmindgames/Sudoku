@@ -46,6 +46,7 @@ import com.quickmindgames.sudoku.data.preferences.ThemePreferences
 import com.quickmindgames.sudoku.data.score.TotalScoreManager
 import com.quickmindgames.sudoku.data.state.StreakStateManager
 import com.quickmindgames.sudoku.domain.model.Difficulty
+import com.quickmindgames.sudoku.domain.util.StreakRules
 import com.quickmindgames.sudoku.presentation.navigation.AppNav
 import com.quickmindgames.sudoku.presentation.navigation.BottomScreen
 import com.quickmindgames.sudoku.presentation.ui.screen.HomeScreen
@@ -62,7 +63,6 @@ import com.quickmindgames.sudoku.utils.StreakReminderScheduler
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 
 class MainActivity : ComponentActivity() {
 
@@ -130,15 +130,14 @@ fun MainSudokuApp() {
     LaunchedEffect(Unit) {
         val lifetimePoints = totalScoreManager.totalScore.first()
         val savedStreak = streakStateManager.getStreakState().first()
+        // Counts a streak that can still be kept with a shield, so using one later
+        // doesn't award its streak-milestone hints a second time.
         val currentStreakDays = savedStreak?.let { streak ->
-            val lastCompletedDate = streak.lastCompletedDate
-                ?.let(LocalDate::parse)
-                ?: return@let 0
-            val daysSinceCompletion = ChronoUnit.DAYS.between(
-                lastCompletedDate,
-                LocalDate.now()
+            StreakRules.liveStreakDays(
+                streakCount = streak.streakCount,
+                lastCompletedDate = streak.lastCompletedDate?.let(LocalDate::parse),
+                today = LocalDate.now()
             )
-            if (daysSinceCompletion in 0..2) streak.streakCount else 0
         } ?: 0
         appPreferences.migrateHintWallet(lifetimePoints, currentStreakDays)
         appPreferences.grantHintWalletWelcomeBonusOnce()
@@ -260,6 +259,13 @@ fun MainSudokuApp() {
                         navController.navigate(
                             "play/streak/${Difficulty.Breeze.name}/$dayNumber"
                         )
+                    },
+                    onShieldDecisionNeeded = {
+                        navController.navigate(BottomScreen.Home.route) {
+                            popUpTo(navController.graph.startDestinationId) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
                 )
             }
