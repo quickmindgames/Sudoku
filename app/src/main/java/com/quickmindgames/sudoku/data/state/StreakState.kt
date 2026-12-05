@@ -1,8 +1,9 @@
 package com.quickmindgames.sudoku.data.state
 
 import android.util.Base64
+import com.quickmindgames.sudoku.domain.util.StreakRules
+import com.quickmindgames.sudoku.domain.util.StreakStatus
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 
 /**
  * Represents the state of the Streak (daily) challenge.
@@ -13,12 +14,15 @@ data class StreakState(
     val activeDate: String?,
     val activeGame: GameState?
 ) {
+    /**
+     * The state after a Streak Shield covers the missed days, or `null` when a shield
+     * doesn't apply today (see [StreakRules]: only after exactly 2 missed days).
+     */
     fun protectMissedDay(today: LocalDate): StreakState? {
         val completedDate = lastCompletedDate?.let(LocalDate::parse) ?: return null
-        if (streakCount <= 0 || ChronoUnit.DAYS.between(completedDate, today) != 2L) {
-            return null
-        }
-        return copy(lastCompletedDate = completedDate.plusDays(1).toString())
+        val status = StreakRules.status(streakCount, completedDate, today, hasShield = true)
+        if (status != StreakStatus.SHIELD_NEEDED) return null
+        return copy(lastCompletedDate = StreakRules.protectedLastCompletedDate(today).toString())
     }
 
     fun serialize(): String {

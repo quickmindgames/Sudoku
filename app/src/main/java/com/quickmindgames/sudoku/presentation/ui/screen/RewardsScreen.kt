@@ -370,7 +370,7 @@ fun RewardsScreen(modifier: Modifier = Modifier) {
                                         modifier = Modifier.weight(1f),
                                         textAlign = TextAlign.Start
                                     )
-                                    WalletInfoButton("About the 2X Points Wallet") {
+                                    WalletInfoButton("About the 2X Points Booster") {
                                         showDialog = true
                                         selectedWalletInfo = WalletInfo.BOOSTERS
                                     }

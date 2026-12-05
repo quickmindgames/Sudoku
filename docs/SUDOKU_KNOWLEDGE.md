@@ -64,8 +64,20 @@ for setup and [Domain model](domain-model.md) for state and entity details.
   filter `"streak"` out of Overall or remove either write. Free Play and
   practice games are not recorded.
 - Streak progress and streak game results are stored separately from regular
-  game state and statistics. A Streak Shield can protect a missed day without
-  increasing the streak count.
+  game state and statistics. Missed-day rule (`domain/util/StreakRules`):
+  one missed day is a free grace day for every player ("Streak At Risk",
+  play today). After 2 missed days, a player with a Streak Shield must choose
+  on Home between "Use Streak Shield" and "Let streak reset"; the dialog
+  can't be dismissed by tapping outside or Back, so a stray touch can't reset
+  a streak. Without a shield, or after 3+ missed days, the streak resets to 0
+  ("Streak Broken"). Using a shield sets the last completed day to yesterday
+  without increasing the count; the player still has to play today. The rule
+  is also enforced when a streak win is saved (a win after 2+ missed days with
+  no shield used starts a new streak at day 1), and the Streak tab sends the
+  player to Home while a shield choice is pending. Losing a streak game clears only the streak's
+  active game, never the regular saved game (`clearsRegularSave`). Statistics
+  rows for a finished game are written `NonCancellable`, so leaving the screen
+  right after a win or loss can't drop them.
 - Home and Streak status compare against `CurrentDateProvider.today`, which
   refreshes on screen resume and at local midnight. Never cache
   `LocalDate.now()` in a ViewModel or `remember`.

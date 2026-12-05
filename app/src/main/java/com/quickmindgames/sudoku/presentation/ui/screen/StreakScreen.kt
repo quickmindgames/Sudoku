@@ -56,7 +56,9 @@ import com.quickmindgames.sudoku.utils.shareStreak
 @Composable
 fun StreakScreen(
     modifier: Modifier = Modifier,
-    onOpenStreak: (Int) -> Unit
+    onOpenStreak: (Int) -> Unit,
+    /** Opens Home, where the Streak Shield dialog asks the player to choose. */
+    onShieldDecisionNeeded: () -> Unit
 ) {
     val context = LocalContext.current
     val streakViewModel: StreakViewModel = viewModel(
@@ -81,7 +83,9 @@ fun StreakScreen(
     val hasActiveToday = streakState.hasActiveToday
     val completedToday = streakState.completedToday
     val cutter = MultipleEventsCutter.rememberMultipleEventsCutter()
+    val shieldDecisionPending = streakState.shieldDecisionPending
     val statusText = when {
+        shieldDecisionPending -> "Missed 2 days – use a Streak Shield to keep it!"
         hasActiveToday -> "Streak in progress..."
         completedToday -> "Completed today ✓"
         streakCount > 0 -> "Play today to keep it alive!"
@@ -212,7 +216,11 @@ fun StreakScreen(
             streakCount = streakCount,
             hasActiveToday = hasActiveToday,
             completedToday = completedToday,
-            onStart = { dayNumber -> onOpenStreak(dayNumber) }
+            onStart = { dayNumber ->
+                // Playing first would reset the streak without asking (StreakRules), so
+                // the shield choice comes first.
+                if (shieldDecisionPending) onShieldDecisionNeeded() else onOpenStreak(dayNumber)
+            }
         )
     }
     //endregion
